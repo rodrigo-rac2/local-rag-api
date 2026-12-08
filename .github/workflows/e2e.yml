@@ -62,7 +62,7 @@ jobs:
       - name: Start the web app (embeds the wines and loads them into Qdrant on startup)
         run: |
           nohup uvicorn webapp.main:app --port 8000 > webapp.log 2>&1 &
-          for i in $(seq 1 180); do
+          for i in $(seq 1 360); do
             if curl -sf http://127.0.0.1:8000/health; then echo; exit 0; fi
             sleep 5
           done
@@ -85,6 +85,16 @@ jobs:
           grep -h "Embedded and loaded" webapp.log | tee -a ask-results.md
           cat ask-results.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Restart the web app (reuses the embeddings saved in qdrant_storage/)
+        timeout-minutes: 5
+        run: |
+          pkill -f "uvicorn webapp.main:app"; sleep 2
+          start=$(date +%s)
+          nohup uvicorn webapp.main:app --port 8000 > webapp-restart.log 2>&1 &
+          until curl -sf http://127.0.0.1:8000/health; do sleep 1; done
+          echo; echo "Ready again in $(( $(date +%s) - start ))s"
+          grep -h "reusing it" webapp-restart.log
+
       - name: Upload logs and responses
         if: always()
         uses: actions/upload-artifact@v4
@@ -93,4 +103,5 @@ jobs:
           path: |
             ask-results.md
             webapp.log
+            webapp-restart.log
             llamafile.log

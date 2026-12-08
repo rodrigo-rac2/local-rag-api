@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+import warnings
 from pathlib import Path
 
 import pandas as pd
@@ -16,6 +17,10 @@ from qdrant_client import QdrantClient, models
 from sentence_transformers import SentenceTransformer
 
 logger = logging.getLogger(__name__)
+
+# Qdrant's embedded "local mode" warns past 20,000 points. It handles this dataset fine;
+# set QDRANT_URL to a Qdrant server (e.g. the Docker image) for anything bigger.
+warnings.filterwarnings("ignore", message="Local mode is not recommended")
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -59,7 +64,7 @@ def create_vector_db(
     encoder: SentenceTransformer | None = None,
     client: QdrantClient | None = None,
     wines: list[dict] | None = None,
-    batch_size: int = 256,
+    batch_size: int = 1024,
 ) -> tuple[QdrantClient, SentenceTransformer]:
     """Produce embeddings for every wine and load them into Qdrant.
 
@@ -98,6 +103,8 @@ def create_vector_db(
             ],
             wait=True,
         )
+        done = start + len(batch)
+        logger.info("Embedded %d/%d wines (%.0fs elapsed)", done, len(wines), time.perf_counter() - started)
     logger.info(
         "Embedded and loaded %d wines into Qdrant in %.1fs.", len(wines), time.perf_counter() - started
     )
