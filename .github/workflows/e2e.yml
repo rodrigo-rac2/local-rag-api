@@ -1,0 +1,96 @@
+name: Tests and end-to-end /ask
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements-dev.txt
+      - run: pytest -v
+
+  e2e:
+    # Real stack: Sentence Transformers (all-MiniLM-L6-v2) + Qdrant + Phi-2 llamafile + FastAPI.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies (CPU-only PyTorch)
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+
+      - name: Cache the Phi-2 llamafile
+        uses: actions/cache@v4
+        with:
+          path: phi-2.Q4_K_M.llamafile
+          key: phi-2-q4-k-m-llamafile
+
+      - name: Start the Phi-2 llamafile
+        run: |
+          nohup ./scripts/start_llamafile.sh > llamafile.log 2>&1 &
+          for i in $(seq 1 120); do
+            if curl -sf http://127.0.0.1:8080/v1/models > /dev/null; then echo "LLM server is up"; exit 0; fi
+            sleep 5
+          done
+          echo "LLM server did not start"; cat llamafile.log; exit 1
+
+      - name: Configure .env for the local llamafile
+        run: cp .env.example .env
+
+      - name: Start the web app (embeds the wines and loads them into Qdrant on startup)
+        run: |
+          nohup uvicorn webapp.main:app --port 8000 > webapp.log 2>&1 &
+          for i in $(seq 1 180); do
+            if curl -sf http://127.0.0.1:8000/health; then echo; exit 0; fi
+            sleep 5
+          done
+          echo "Web app did not start"; cat webapp.log; exit 1
+
+      - name: Check /docs and call /ask
+        run: |
+          set -o pipefail
+          curl -sf -o /dev/null -w "/docs -> HTTP %{http_code}\n" http://127.0.0.1:8000/docs
+          ask() {
+            echo "### POST /ask: $1" | tee -a ask-results.md
+            curl -sf -X POST http://127.0.0.1:8000/ask \
+              -H "Content-Type: application/json" \
+              -d "{\"query\": \"$1\"}" | python -m json.tool | tee -a ask-results.md
+            echo | tee -a ask-results.md
+          }
+          ask "Suggest me an amazing Malbec wine from Argentina"
+          ask "I want a crisp white wine to pair with oysters"
+          ask "Which champagne would you open for a celebration?"
+          grep -h "Embedded and loaded" webapp.log | tee -a ask-results.md
+          cat ask-results.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs and responses
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: |
+            ask-results.md
+            webapp.log
+            llamafile.log

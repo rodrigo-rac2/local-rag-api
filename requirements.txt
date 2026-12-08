@@ -1,0 +1,13 @@
+# Web API
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-dotenv>=1.0
+pandas>=2.0
+
+# Vector database + embeddings (from the course's Vector Database examples,
+# with versions that still install on current Python)
+qdrant-client>=1.12
+sentence-transformers>=3.0
+
+# OpenAI client, pointed at the local Llamafile's OpenAI-compatible API
+openai>=1.40
